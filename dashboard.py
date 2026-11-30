@@ -594,6 +594,10 @@ def get_dashboard_html() -> str:
       from { opacity: 0; transform: translateY(-10px); }
       to { opacity: 1; transform: translateY(0); }
     }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
   </style>
 </head>
 <body>
@@ -1454,22 +1458,35 @@ def get_dashboard_html() -> str:
       }
     }
 
-    async function openWhatsAppQr(tenant) {
-      document.getElementById('whatsapp-qr-title').innerText = `WhatsApp (${tenant})`;
-      document.getElementById('whatsapp-qr-body').innerHTML = '<p>Consultando status/QR Code na Evolution API...</p>';
-      document.getElementById('modal-whatsapp-qr').style.display = 'flex';
+    let whatsappQrInterval = null;
+
+    function stopWhatsAppQrPolling() {
+      if (whatsappQrInterval) {
+        clearInterval(whatsappQrInterval);
+        whatsappQrInterval = null;
+      }
+    }
+
+    async function fetchWhatsAppQr(tenant, isPoll = false) {
       try {
         const resp = await fetch(`/api/tenants/${tenant}/whatsapp/qr`, { headers: getAuthHeaders() });
         const data = await resp.json();
         if (!resp.ok) {
-          document.getElementById('whatsapp-qr-body').innerHTML = `<p style="color: var(--danger);">${escapeHtml(data.detail || JSON.stringify(data))}</p>`;
+          if (!isPoll) {
+            document.getElementById('whatsapp-qr-body').innerHTML = `<p style="color: var(--danger);">${escapeHtml(data.detail || JSON.stringify(data))}</p>`;
+          }
           return;
         }
         if (data.connected) {
+          stopWhatsAppQrPolling();
           document.getElementById('whatsapp-qr-body').innerHTML = `
-            <p style="color: #4ade80; font-weight: 600; font-size: 16px;">✅ Sessão conectada (estado: ${escapeHtml(data.state)})</p>
-            <p style="font-size: 13px; margin-top: 8px;">O número já está pareado e pronto para receber comandos do agente MCP.</p>
+            <div style="padding: 12px 0;">
+              <p style="color: #4ade80; font-weight: 700; font-size: 18px; margin-bottom: 8px;">✅ Conectado com Sucesso!</p>
+              <p style="font-size: 14px; color: var(--text-muted); margin-bottom: 12px;">Estado da sessão: <strong>${escapeHtml(data.state)}</strong></p>
+              <p style="font-size: 13px;">O número de WhatsApp já está pareado e pronto para o agente MCP executar comandos em tempo real.</p>
+            </div>
           `;
+          loadTenantsData();
           return;
         }
         const qr = data.qr || {};
@@ -1478,19 +1495,50 @@ def get_dashboard_html() -> str:
         if (base64Img) {
           const src = base64Img.startsWith('data:') ? base64Img : `data:image/png;base64,${base64Img}`;
           document.getElementById('whatsapp-qr-body').innerHTML = `
-            <p style="margin-bottom: 12px;">Escaneie o QR Code no WhatsApp (Aparelhos Conectados):</p>
-            <img src="${src}" alt="QR Code WhatsApp" style="max-width: 260px; border-radius: 12px; background: #fff; padding: 8px;">
-            ${pairingCode ? `<p style="margin-top: 12px;">Código de pareamento: <strong>${escapeHtml(pairingCode)}</strong></p>` : ''}
+            <p style="margin-bottom: 10px; font-weight: 500;">Escaneie o QR Code no WhatsApp (Aparelhos Conectados):</p>
+            <div style="display: inline-block; background: #ffffff; padding: 12px; border-radius: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.3); margin: 6px auto;">
+              <img src="${src}" alt="QR Code WhatsApp" style="display: block; width: 230px; height: 230px; object-fit: contain;">
+            </div>
+            ${pairingCode ? `<p style="margin-top: 10px; font-size: 13px;">Código de pareamento: <strong style="color: #60a5fa;">${escapeHtml(pairingCode)}</strong></p>` : ''}
+            <div style="margin-top: 12px; font-size: 12px; color: var(--text-muted); display: flex; align-items: center; justify-content: center; gap: 8px;">
+              <span class="spinner" style="display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.2); border-top-color: #22c55e; border-radius: 50%; animation: spin 1s linear infinite;"></span>
+              Aguardando leitura pelo celular...
+            </div>
+            <div style="margin-top: 14px;">
+              <button class="btn btn-secondary btn-sm" onclick="fetchWhatsAppQr('${tenant}')">🔄 Atualizar QR Code</button>
+            </div>
           `;
         } else {
           document.getElementById('whatsapp-qr-body').innerHTML = `
             <p>Estado atual: <strong>${escapeHtml(data.state || 'desconhecido')}</strong></p>
+            <p style="font-size: 12px; color: var(--text-muted); margin-top: 8px;">Nenhum QR Code gerado no momento (a instância pode estar conectando ou desconectada).</p>
+            <div style="margin-top: 14px;">
+              <button class="btn btn-secondary btn-sm" onclick="fetchWhatsAppQr('${tenant}')">🔄 Tentar Novamente</button>
+            </div>
             <pre style="text-align: left; font-size: 11px; background: #090d16; padding: 10px; border-radius: 8px; overflow-x: auto; margin-top: 10px;">${escapeHtml(JSON.stringify(qr, null, 2))}</pre>
           `;
         }
       } catch (err) {
-        document.getElementById('whatsapp-qr-body').innerHTML = `<p style="color: var(--danger);">Erro: ${escapeHtml(err.message)}</p>`;
+        if (!isPoll) {
+          document.getElementById('whatsapp-qr-body').innerHTML = `<p style="color: var(--danger);">Erro: ${escapeHtml(err.message)}</p>`;
+        }
       }
+    }
+
+    async function openWhatsAppQr(tenant) {
+      stopWhatsAppQrPolling();
+      document.getElementById('whatsapp-qr-title').innerText = `WhatsApp (${tenant})`;
+      document.getElementById('whatsapp-qr-body').innerHTML = '<p>Consultando status/QR Code na Evolution API...</p>';
+      document.getElementById('modal-whatsapp-qr').style.display = 'flex';
+      await fetchWhatsAppQr(tenant, false);
+      whatsappQrInterval = setInterval(() => {
+        const modal = document.getElementById('modal-whatsapp-qr');
+        if (!modal || modal.style.display === 'none') {
+          stopWhatsAppQrPolling();
+          return;
+        }
+        fetchWhatsAppQr(tenant, true);
+      }, 4000);
     }
 
     function openRdStationModal(tenant) {
@@ -1646,6 +1694,9 @@ def get_dashboard_html() -> str:
     }
 
     function closeModal(id) {
+      if (id === 'modal-whatsapp-qr') {
+        stopWhatsAppQrPolling();
+      }
       document.getElementById(id).style.display = 'none';
     }
 
