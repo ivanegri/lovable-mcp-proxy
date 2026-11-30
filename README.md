@@ -263,3 +263,14 @@ Serviço `rdstation`, acessível em `/rdstation/mcp` e `/rdstation/{tenant}/mcp`
   - **Por tenant no painel:** clique em *Configurar App* no card **RD Station MCP** para informar `client_id`, `client_secret`, opcionalmente uma `redirect_uri` customizada (padrão: `/oauth/callback/{tenant}`) e/ou um `refresh_token` direto.
 - **Rolling Refresh Token:** renovação automática com lock por tenant, salvando sempre o novo `refresh_token` retornado pela RD Station.
 - **Tools (39 no total):** contatos/leads, tags, campos personalizados, eventos CDP/conversões, segmentações, funil, analytics (e-mails, workflows, conversões), webhooks, CRM v2 (deals, organizations, contacts, pipelines, tasks, users) e a tool genérica `rdstation_request`.
+
+## WhatsApp (Evolution API v2 — 12 tools no modelo Blueticks)
+
+Serviço `whatsapp`, acessível em `/whatsapp/mcp` e `/whatsapp/{tenant}/mcp` (mesma chave fixa dos demais).
+
+- **Credenciais:** painel → card "WhatsApp MCP" → *Configurar WhatsApp*. Informe o nome da instância na sua **Evolution API v2** (e opcionalmente URL e API Key se não estiverem no `.env`). O painel exibe também o **QR Code / Status** direto no navegador.
+- **Fallback via `.env`:** `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE` (para o tenant `default`).
+- **Webhook de entrada (Evolution API → Proxy):** `POST https://SEU_DOMINIO/webhooks/whatsapp/{tenant}` (atualiza ACKs e reenvia eventos assinados com HMAC-SHA256 aos webhooks cadastrados pelo tenant).
+- **Tools (12 no total):**
+  - Tempo real (Evolution API v2): `whatsapp_chats_read`, `whatsapp_chats_write`, `whatsapp_contacts`, `whatsapp_groups`, `whatsapp_engine`, `whatsapp_utils`.
+  - Orquestração local (`data/whatsapp.sqlite` + worker `asyncio`): `whatsapp_scheduled_messages_read`, `whatsapp_scheduled_messages_write` (com recorrência), `whatsapp_audiences`, `whatsapp_campaigns` (envio cadenciado com jitter e pausa/retomada), `whatsapp_webhooks`, `whatsapp_tasks`.

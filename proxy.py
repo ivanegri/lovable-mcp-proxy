@@ -47,6 +47,16 @@ from rdstation_client import (
     refresh_token as refresh_rdstation_token,
     RDStationError,
 )
+from whatsapp_database import WhatsAppDatabase
+from whatsapp_client import (
+    EvolutionWhatsAppClient,
+    validate_evolution_credentials,
+    resolve_evolution_config,
+    WhatsAppError,
+)
+from whatsapp_worker import WhatsAppWorker
+from whatsapp_mcp_server import WhatsAppMCPServer
+from whatsapp_webhook import register_whatsapp_webhook_routes
 
 DATA_DIR = os.getenv("DATA_DIR", "/app/data")
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
@@ -60,6 +70,10 @@ yungas_mcp_server = YungasMCPServer(storage)
 sults_mcp_server = SultsMCPServer(storage)
 omie_mcp_server = OmieMCPServer(storage)
 rdstation_mcp_server = RDStationMCPServer(storage)
+whatsapp_db = WhatsAppDatabase(os.path.join(DATA_DIR, "whatsapp.sqlite"))
+whatsapp_client = EvolutionWhatsAppClient(storage)
+whatsapp_worker = WhatsAppWorker(whatsapp_db, whatsapp_client)
+whatsapp_mcp_server = WhatsAppMCPServer(storage, whatsapp_db, client=whatsapp_client)
 
 mcp_gateway = MCPGateway(
     storage,
@@ -69,6 +83,7 @@ mcp_gateway = MCPGateway(
     sults_mcp_server=sults_mcp_server,
     omie_mcp_server=omie_mcp_server,
     rdstation_mcp_server=rdstation_mcp_server,
+    whatsapp_mcp_server=whatsapp_mcp_server,
 )
 
 
@@ -164,24 +179,27 @@ def resolve_auth(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Iniciando MCP Multi-Tenant Bridge (Lovable, Uscreen & Meta Ads)...")
+    logger.info("Iniciando MCP Multi-Tenant Bridge...")
     session_manager.start_background_task()
+    whatsapp_worker.start()
     async with mcp_gateway.manager.run():
         logger.info("Endpoint MCP nativo ativo em /mcp, /{service}/mcp e /{service}/{tenant}/mcp")
         yield
     logger.info("Encerrando MCP Multi-Tenant Bridge...")
+    await whatsapp_worker.stop()
     await session_manager.close_all()
 
 
 app = FastAPI(
-    title="MCP Multi-Tenant Bridge (Lovable, Uscreen & Meta Ads)",
-    description="Gateway multi-tenant seguro para integração com Lovable, Uscreen e Meta Ads via Model Context Protocol (MCP)",
-    version="2.2.0",
+    title="MCP Multi-Tenant Bridge",
+    description="Gateway multi-tenant seguro para integração com Lovable, Uscreen, Meta Ads, Yungas, Sults, Omie ERP, RD Station e WhatsApp via MCP",
+    version="2.5.0",
     lifespan=lifespan
 )
 
-# Registra endpoints de recepção de Webhooks da Meta Ads
+# Registra endpoints de recepção de Webhooks da Meta Ads e WhatsApp (Evolution API)
 register_meta_webhook_routes(app, meta_db, storage)
+register_whatsapp_webhook_routes(app, whatsapp_db)
 
 
 # ==========================================
@@ -473,6 +491,67 @@ async def save_rdstation_credentials(tenant_id: str, payload: RDStationCredentia
     }
 
 
+class WhatsAppCredentials(BaseModel):
+    instance_name: str
+    evolution_url: Optional[str] = None
+    evolution_api_key: Optional[str] = None
+
+
+@app.post("/api/tenants/{tenant_id}/whatsapp/credentials")
+async def save_whatsapp_credentials(tenant_id: str, payload: WhatsAppCredentials, request: Request):
+    """Credenciais WhatsApp (Evolution API v2): valida a instância e salva para o tenant."""
+    resolve_auth(request, target_service="whatsapp", target_tenant=tenant_id)
+    if not storage.get_tenant(tenant_id):
+        storage.create_or_update_tenant(tenant_id, f"Tenant {tenant_id}")
+
+    t_slug = tenant_id.lower()
+    existing = dict(storage.load_tokens("whatsapp", t_slug) or {})
+    instance_name = (payload.instance_name or "").strip()
+    evo_url = (payload.evolution_url or "").strip().rstrip("/") or existing.get("evolution_url", "")
+    evo_key = (payload.evolution_api_key or "").strip() or existing.get("evolution_api_key", "")
+
+    effective_url = evo_url or os.getenv("EVOLUTION_API_URL", "").strip().rstrip("/")
+    effective_key = evo_key or os.getenv("EVOLUTION_API_KEY", "").strip()
+
+    try:
+        info = await validate_evolution_credentials(effective_url, effective_key, instance_name)
+    except WhatsAppError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Erro ao contatar a Evolution API: {e}")
+
+    creds = {
+        "instance_name": instance_name,
+        "evolution_url": evo_url,
+        "evolution_api_key": evo_key,
+        "state": info.get("state", "unknown"),
+        "updated_at": int(time.time()),
+    }
+    storage.save_tokens("whatsapp", t_slug, creds)
+    return {
+        "status": "ok",
+        "state": info.get("state"),
+        "connected": info.get("connected"),
+        "message": f"WhatsApp (instância '{instance_name}') configurado para '{tenant_id}' (estado: {info.get('state')}).",
+    }
+
+
+@app.get("/api/tenants/{tenant_id}/whatsapp/qr")
+async def get_whatsapp_qr(tenant_id: str, request: Request):
+    """Retorna o estado atual e/ou QR Code da instância Evolution API do tenant."""
+    resolve_auth(request, target_service="whatsapp", target_tenant=tenant_id)
+    try:
+        st = await whatsapp_client.get_status(tenant_id.lower())
+        if st.get("connected"):
+            return {"connected": True, "state": st.get("state"), "qr": None}
+        qr_data = await whatsapp_client.get_qr(tenant_id.lower())
+        return {"connected": False, "state": st.get("state"), "qr": qr_data}
+    except WhatsAppError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Erro ao obter QR Code da Evolution API: {e}")
+
+
 # ==========================================
 # 3. Fluxo OAuth 2.1 no Navegador (1-Click)
 # ==========================================
@@ -671,6 +750,9 @@ async def list_tools_scoped(
     if resolved_service == "rdstation":
         res = await rdstation_mcp_server.list_tools(resolved_tenant)
         return {"service": "rdstation", "tenant": resolved_tenant, "tools": [t.model_dump() for t in res.tools]}
+    if resolved_service == "whatsapp":
+        res = await whatsapp_mcp_server.list_tools(resolved_tenant)
+        return {"service": "whatsapp", "tenant": resolved_tenant, "tools": [t.model_dump() for t in res.tools]}
 
     try:
         response = await session_manager.run_with_session(
@@ -722,6 +804,9 @@ async def call_tool_scoped(
     if resolved_service == "rdstation":
         res = await rdstation_mcp_server.call_tool(resolved_tenant, tool_name, arguments)
         return {"service": "rdstation", "tenant": resolved_tenant, "result": res.model_dump()}
+    if resolved_service == "whatsapp":
+        res = await whatsapp_mcp_server.call_tool(resolved_tenant, tool_name, arguments)
+        return {"service": "whatsapp", "tenant": resolved_tenant, "result": res.model_dump()}
 
     try:
         result = await session_manager.run_with_session(
@@ -777,6 +862,12 @@ async def reconnect_scoped(service: str, tenant: str, request: Request):
         try:
             await rdstation_mcp_server.client._ensure_token(resolved_tenant, force=True)
             return {"status": "ok", "message": f"Token RD Station ({resolved_tenant}) renovado com sucesso!"}
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+    if resolved_service == "whatsapp":
+        try:
+            st = await whatsapp_client.get_status(resolved_tenant)
+            return {"status": "ok", "state": st.get("state"), "message": f"WhatsApp ({resolved_tenant}) verificado: estado '{st.get('state')}'."}
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 

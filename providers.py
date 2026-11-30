@@ -143,6 +143,19 @@ PROVIDERS: Dict[str, OAuthProvider] = {
         token_auth_method="client_secret_post",
         resource=None,
         default_grant_types=["authorization_code", "refresh_token"]
+    ),
+    # WhatsApp (Evolution API v2): servidor MCP local com 12 tools (modelo Blueticks)
+    "whatsapp": OAuthProvider(
+        service_id="whatsapp",
+        name="WhatsApp",
+        mcp_url="local://whatsapp",
+        registration_endpoint="",
+        authorization_endpoint="",
+        token_endpoint="",
+        scopes="",
+        token_auth_method="none",
+        resource=None,
+        default_grant_types=[]
     )
 }
 

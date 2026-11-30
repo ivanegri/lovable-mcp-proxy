@@ -34,6 +34,8 @@ def get_dashboard_html() -> str:
       --omie-gradient: linear-gradient(135deg, #10b981 0%, #059669 100%);
       --rdstation: #00b8d9;
       --rdstation-gradient: linear-gradient(135deg, #00b8d9 0%, #2563eb 100%);
+      --whatsapp: #25d366;
+      --whatsapp-gradient: linear-gradient(135deg, #25d366 0%, #128c7e 100%);
       --success: #10b981;
       --warning: #f59e0b;
       --danger: #ef4444;
@@ -408,6 +410,20 @@ def get_dashboard_html() -> str:
       filter: brightness(1.1);
     }
 
+    .service-whatsapp::before {
+      background: var(--whatsapp-gradient);
+    }
+
+    .btn-whatsapp {
+      background: var(--whatsapp-gradient);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-whatsapp:hover {
+      filter: brightness(1.1);
+    }
+
     .service-header {
       display: flex;
       justify-content: space-between;
@@ -589,7 +605,7 @@ def get_dashboard_html() -> str:
         <div class="logo-badge">⚡</div>
         <div class="brand-title">
           <h1>MCP Multi-Tenant Bridge</h1>
-          <p>Gateway unificado Lovable, Uscreen, Meta Ads, Yungas, Sults, Omie ERP &amp; RD Station com isolamento total</p>
+          <p>Gateway unificado Lovable, Uscreen, Meta Ads, Yungas, Sults, Omie ERP, RD Station &amp; WhatsApp com isolamento total</p>
         </div>
       </div>
       <div class="header-actions">
@@ -658,6 +674,13 @@ def get_dashboard_html() -> str:
         <div class="stat-meta">
           <h3 id="stat-rdstation-connected">0</h3>
           <p>Contas RD Station Ativas</p>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon" style="background: rgba(37, 211, 102, 0.15); color: #25d366;">💬</div>
+        <div class="stat-meta">
+          <h3 id="stat-whatsapp-connected">0</h3>
+          <p>Contas WhatsApp Ativas</p>
         </div>
       </div>
     </div>
@@ -836,6 +859,56 @@ def get_dashboard_html() -> str:
     </div>
   </div>
 
+  <!-- Modal: Credenciais WhatsApp (Evolution API v2) -->
+  <div id="modal-whatsapp" class="modal-overlay">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="whatsapp-modal-title">Configurar WhatsApp (Evolution API)</h2>
+        <button class="close-btn" onclick="closeModal('modal-whatsapp')">&times;</button>
+      </div>
+      <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
+        Vincule uma instância da sua <strong>Evolution API v2</strong>. Deixe URL e API Key em branco se já estiverem configuradas globalmente no <code>.env</code>.<br>
+        Webhook para configurar na Evolution API: <code id="whatsapp-webhook-url" style="color: #86efac;"></code>
+        <button type="button" class="copy-snippet-btn" style="margin-left: 6px;" onclick="copyText(document.getElementById('whatsapp-webhook-url').innerText)">Copiar</button>
+      </p>
+      <form id="form-whatsapp" onsubmit="handleWhatsAppSave(event)">
+        <input type="hidden" id="whatsapp-tenant">
+        <div class="form-group">
+          <label>Nome da Instância na Evolution API</label>
+          <input type="text" id="whatsapp-instance" class="form-control" autocomplete="off" placeholder="ex: cliente_acme" required>
+        </div>
+        <div class="form-group">
+          <label>URL da Evolution API (opcional se definida em EVOLUTION_API_URL)</label>
+          <input type="url" id="whatsapp-url" class="form-control" autocomplete="off" placeholder="https://evolution.seudominio.com">
+        </div>
+        <div class="form-group">
+          <label>API Key da Evolution API (opcional se definida em EVOLUTION_API_KEY)</label>
+          <input type="password" id="whatsapp-apikey" class="form-control" autocomplete="new-password" placeholder="API Key global ou da instância">
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px;">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-whatsapp')">Cancelar</button>
+          <button type="submit" class="btn btn-whatsapp">Validar &amp; Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: QR Code WhatsApp -->
+  <div id="modal-whatsapp-qr" class="modal-overlay">
+    <div class="modal-card" style="max-width: 440px; text-align: center;">
+      <div class="modal-header">
+        <h2 id="whatsapp-qr-title">Parear WhatsApp (QR Code)</h2>
+        <button class="close-btn" onclick="closeModal('modal-whatsapp-qr')">&times;</button>
+      </div>
+      <div id="whatsapp-qr-body" style="padding: 16px 0; color: var(--text-muted);">
+        Consultando Evolution API...
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px;">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('modal-whatsapp-qr')">Fechar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Setup / Configuração do Agente -->
   <div id="modal-agent-setup" class="modal-overlay">
     <div class="modal-card">
@@ -969,7 +1042,7 @@ def get_dashboard_html() -> str:
     }
 
     function clearDashboardView() {
-      ['stat-lovable-connected', 'stat-uscreen-connected', 'stat-meta-connected', 'stat-yungas-connected', 'stat-sults-connected', 'stat-omie-connected', 'stat-rdstation-connected', 'stat-total-tenants'].forEach(id => {
+      ['stat-lovable-connected', 'stat-uscreen-connected', 'stat-meta-connected', 'stat-yungas-connected', 'stat-sults-connected', 'stat-omie-connected', 'stat-rdstation-connected', 'stat-whatsapp-connected', 'stat-total-tenants'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.innerText = '0';
       });
@@ -1037,6 +1110,7 @@ def get_dashboard_html() -> str:
       let sultsCount = 0;
       let omieCount = 0;
       let rdstationCount = 0;
+      let whatsappCount = 0;
       const tenantKeys = Object.keys(tenants);
 
       tokensStatus.forEach(t => {
@@ -1048,6 +1122,7 @@ def get_dashboard_html() -> str:
           if (t.service === 'sults') sultsCount++;
           if (t.service === 'omie') omieCount++;
           if (t.service === 'rdstation') rdstationCount++;
+          if (t.service === 'whatsapp') whatsappCount++;
         }
       });
 
@@ -1058,6 +1133,7 @@ def get_dashboard_html() -> str:
       document.getElementById('stat-sults-connected').innerText = sultsCount;
       document.getElementById('stat-omie-connected').innerText = omieCount;
       document.getElementById('stat-rdstation-connected').innerText = rdstationCount;
+      document.getElementById('stat-whatsapp-connected').innerText = whatsappCount;
       document.getElementById('stat-total-tenants').innerText = tenantKeys.length;
 
       const container = document.getElementById('tenants-list');
@@ -1076,6 +1152,7 @@ def get_dashboard_html() -> str:
         const sultsVersions = [sultsStatus.has_v1 ? 'v1' : null, sultsStatus.has_v2 ? 'v2' : null].filter(Boolean);
         const omieStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'omie') || {};
         const rdStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'rdstation') || {};
+        const waStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'whatsapp') || {};
 
         return `
           <div class="tenant-card">
@@ -1305,10 +1382,115 @@ def get_dashboard_html() -> str:
                   ` : ''}
                 </div>
               </div>
+
+              <!-- WhatsApp (Evolution API) Service -->
+              <div class="service-box service-whatsapp">
+                <div class="service-header">
+                  <div class="service-name">
+                    <span style="color: var(--whatsapp); font-size: 18px;">💬</span> WhatsApp MCP
+                  </div>
+                  <span class="status-pill ${waStatus.connected ? 'status-connected' : 'status-disconnected'}">
+                    ${waStatus.connected ? 'Configurado' : 'Desconectado'}
+                  </span>
+                </div>
+                <div class="service-details">
+                  ${waStatus.connected ? `
+                    Instância Evolution API: <strong>${escapeHtml(waStatus.instance_name || 'default')}</strong>.<br>
+                    12 tools (chats, grupos, contatos, agendamentos, campanhas, audiências, webhooks e tarefas).
+                  ` : 'Nenhuma instância Evolution API vinculada a este tenant.'}
+                </div>
+                <div class="service-actions">
+                  <button class="btn btn-whatsapp btn-sm" onclick="openWhatsAppModal('${tId}')">
+                    ${waStatus.connected ? '🔄 Editar Instância' : '💬 Configurar WhatsApp'}
+                  </button>
+                  ${waStatus.connected ? `
+                    <button class="btn btn-secondary btn-sm" onclick="openWhatsAppQr('${tId}')">📱 QR Code / Status</button>
+                    <button class="btn btn-secondary btn-sm" onclick="inspectTools('whatsapp', '${tId}')">🛠️ Ver Tools</button>
+                    <button class="btn btn-secondary btn-sm" onclick="showAgentSetup('whatsapp', '${tId}', '${tenant.api_key}')">🤖 Setup Agente</button>
+                    <button class="btn btn-danger-outline btn-sm" onclick="disconnectService('whatsapp', '${tId}')">Desconectar</button>
+                  ` : ''}
+                </div>
+              </div>
             </div>
           </div>
         `;
       }).join('');
+    }
+
+    function openWhatsAppModal(tenant) {
+      document.getElementById('form-whatsapp').reset();
+      document.getElementById('whatsapp-tenant').value = tenant;
+      document.getElementById('whatsapp-modal-title').innerText = `Configurar WhatsApp (${tenant})`;
+      document.getElementById('whatsapp-webhook-url').innerText = `${window.location.origin}/webhooks/whatsapp/${tenant}`;
+      document.getElementById('modal-whatsapp').style.display = 'flex';
+    }
+
+    async function handleWhatsAppSave(e) {
+      e.preventDefault();
+      const tenant = document.getElementById('whatsapp-tenant').value;
+      const instance_name = document.getElementById('whatsapp-instance').value.trim();
+      const evolution_url = document.getElementById('whatsapp-url').value.trim();
+      const evolution_api_key = document.getElementById('whatsapp-apikey').value.trim();
+      try {
+        const resp = await fetch(`/api/tenants/${tenant}/whatsapp/credentials`, {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            instance_name,
+            evolution_url: evolution_url || null,
+            evolution_api_key: evolution_api_key || null
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showToast(`❌ Falha ao configurar WhatsApp: ${escapeHtml(data.detail || JSON.stringify(data))}`, 'error');
+          return;
+        }
+        closeModal('modal-whatsapp');
+        showToast(`🎉 ${data.message || 'WhatsApp configurado!'}`);
+        loadTenantsData();
+      } catch (err) {
+        showToast(`Erro: ${err.message}`, 'error');
+      }
+    }
+
+    async function openWhatsAppQr(tenant) {
+      document.getElementById('whatsapp-qr-title').innerText = `WhatsApp (${tenant})`;
+      document.getElementById('whatsapp-qr-body').innerHTML = '<p>Consultando status/QR Code na Evolution API...</p>';
+      document.getElementById('modal-whatsapp-qr').style.display = 'flex';
+      try {
+        const resp = await fetch(`/api/tenants/${tenant}/whatsapp/qr`, { headers: getAuthHeaders() });
+        const data = await resp.json();
+        if (!resp.ok) {
+          document.getElementById('whatsapp-qr-body').innerHTML = `<p style="color: var(--danger);">${escapeHtml(data.detail || JSON.stringify(data))}</p>`;
+          return;
+        }
+        if (data.connected) {
+          document.getElementById('whatsapp-qr-body').innerHTML = `
+            <p style="color: #4ade80; font-weight: 600; font-size: 16px;">✅ Sessão conectada (estado: ${escapeHtml(data.state)})</p>
+            <p style="font-size: 13px; margin-top: 8px;">O número já está pareado e pronto para receber comandos do agente MCP.</p>
+          `;
+          return;
+        }
+        const qr = data.qr || {};
+        const base64Img = qr.base64 || (qr.qrcode && qr.qrcode.base64) || '';
+        const pairingCode = qr.pairingCode || '';
+        if (base64Img) {
+          const src = base64Img.startsWith('data:') ? base64Img : `data:image/png;base64,${base64Img}`;
+          document.getElementById('whatsapp-qr-body').innerHTML = `
+            <p style="margin-bottom: 12px;">Escaneie o QR Code no WhatsApp (Aparelhos Conectados):</p>
+            <img src="${src}" alt="QR Code WhatsApp" style="max-width: 260px; border-radius: 12px; background: #fff; padding: 8px;">
+            ${pairingCode ? `<p style="margin-top: 12px;">Código de pareamento: <strong>${escapeHtml(pairingCode)}</strong></p>` : ''}
+          `;
+        } else {
+          document.getElementById('whatsapp-qr-body').innerHTML = `
+            <p>Estado atual: <strong>${escapeHtml(data.state || 'desconhecido')}</strong></p>
+            <pre style="text-align: left; font-size: 11px; background: #090d16; padding: 10px; border-radius: 8px; overflow-x: auto; margin-top: 10px;">${escapeHtml(JSON.stringify(qr, null, 2))}</pre>
+          `;
+        }
+      } catch (err) {
+        document.getElementById('whatsapp-qr-body').innerHTML = `<p style="color: var(--danger);">Erro: ${escapeHtml(err.message)}</p>`;
+      }
     }
 
     function openRdStationModal(tenant) {

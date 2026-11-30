@@ -119,6 +119,7 @@ class StorageManager:
             self.delete_tokens("sults", tenant_id)
             self.delete_tokens("omie", tenant_id)
             self.delete_tokens("rdstation", tenant_id)
+            self.delete_tokens("whatsapp", tenant_id)
             return True
         return False
 
@@ -185,7 +186,7 @@ class StorageManager:
         """Lista o status de tokens de todos os pares (serviço, tenant) existentes."""
         records = []
         tenants = self.get_all_tenants()
-        services = ["lovable", "uscreen", "meta", "yungas", "sults", "omie", "rdstation"]
+        services = ["lovable", "uscreen", "meta", "yungas", "sults", "omie", "rdstation", "whatsapp"]
 
         for t_id, t_info in tenants.items():
             for s in services:
@@ -205,13 +206,20 @@ class StorageManager:
                     and os.getenv("OMIE_APP_KEY", "").strip()
                     and os.getenv("OMIE_APP_SECRET", "").strip()
                 )
+                has_whatsapp_env = bool(
+                    s == "whatsapp" and t_id == "default"
+                    and os.getenv("EVOLUTION_API_URL", "").strip()
+                    and os.getenv("EVOLUTION_API_KEY", "").strip()
+                    and os.getenv("EVOLUTION_INSTANCE", "").strip()
+                )
                 has_tokens = (
                     (has_v1 or has_v2) if s == "sults" else (
-                        has_yungas_env or has_omie_env or (
+                        has_yungas_env or has_omie_env or has_whatsapp_env or (
                             tokens is not None and bool(
                                 tokens.get("access_token") or tokens.get("token") or
                                 (s == "yungas" and tokens.get("client_id") and tokens.get("client_secret")) or
-                                (s == "omie" and tokens.get("app_key") and tokens.get("app_secret"))
+                                (s == "omie" and tokens.get("app_key") and tokens.get("app_secret")) or
+                                (s == "whatsapp" and tokens.get("instance_name") and (tokens.get("evolution_url") or os.getenv("EVOLUTION_API_URL", "").strip()))
                             )
                         )
                     )
@@ -238,5 +246,7 @@ class StorageManager:
                     rd_csec = (tokens.get("client_secret") if tokens else "") or os.getenv("RDSTATION_CLIENT_SECRET", "")
                     rec["has_client_creds"] = bool(rd_cid.strip() and rd_csec.strip())
                     rec["uses_custom_app"] = bool(tokens and tokens.get("client_id") and tokens.get("client_secret"))
+                if s == "whatsapp":
+                    rec["instance_name"] = (tokens.get("instance_name") if tokens else "") or (os.getenv("EVOLUTION_INSTANCE", "") if t_id == "default" else "")
                 records.append(rec)
         return records
