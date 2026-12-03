@@ -57,6 +57,13 @@ from whatsapp_client import (
 from whatsapp_worker import WhatsAppWorker
 from whatsapp_mcp_server import WhatsAppMCPServer
 from whatsapp_webhook import register_whatsapp_webhook_routes
+from pipedrive_mcp_server import PipedriveMCPServer
+from pipedrive_client import (
+    validate_api_token as validate_pipedrive_api_token,
+    resolve_oauth_credentials as resolve_pipedrive_oauth_credentials,
+    normalize_api_domain as normalize_pipedrive_domain,
+    PipedriveError,
+)
 
 DATA_DIR = os.getenv("DATA_DIR", "/app/data")
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
@@ -74,6 +81,7 @@ whatsapp_db = WhatsAppDatabase(os.path.join(DATA_DIR, "whatsapp.sqlite"))
 whatsapp_client = EvolutionWhatsAppClient(storage)
 whatsapp_worker = WhatsAppWorker(whatsapp_db, whatsapp_client)
 whatsapp_mcp_server = WhatsAppMCPServer(storage, whatsapp_db, client=whatsapp_client)
+pipedrive_mcp_server = PipedriveMCPServer(storage)
 
 mcp_gateway = MCPGateway(
     storage,
@@ -84,6 +92,7 @@ mcp_gateway = MCPGateway(
     omie_mcp_server=omie_mcp_server,
     rdstation_mcp_server=rdstation_mcp_server,
     whatsapp_mcp_server=whatsapp_mcp_server,
+    pipedrive_mcp_server=pipedrive_mcp_server,
 )
 
 
@@ -192,8 +201,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="MCP Multi-Tenant Bridge",
-    description="Gateway multi-tenant seguro para integração com Lovable, Uscreen, Meta Ads, Yungas, Sults, Omie ERP, RD Station e WhatsApp via MCP",
-    version="2.5.0",
+    description="Gateway multi-tenant seguro para integração com Lovable, Uscreen, Meta Ads, Yungas, Sults, Omie ERP, RD Station, WhatsApp e Pipedrive via MCP",
+    version="2.6.0",
     lifespan=lifespan
 )
 
@@ -552,6 +561,79 @@ async def get_whatsapp_qr(tenant_id: str, request: Request):
         raise HTTPException(status_code=502, detail=f"Erro ao obter QR Code da Evolution API: {e}")
 
 
+class PipedriveCredentials(BaseModel):
+    api_token: Optional[str] = None
+    api_domain: Optional[str] = None
+    client_id: Optional[str] = None
+    client_secret: Optional[str] = None
+
+
+@app.post("/api/tenants/{tenant_id}/pipedrive/credentials")
+async def save_pipedrive_credentials(tenant_id: str, payload: PipedriveCredentials, request: Request):
+    """Credenciais Pipedrive: valida e salva API Token (x-api-token) ou salva Client ID/Secret para OAuth 2.0."""
+    resolve_auth(request, target_service="pipedrive", target_tenant=tenant_id)
+    if not storage.get_tenant(tenant_id):
+        storage.create_or_update_tenant(tenant_id, f"Tenant {tenant_id}")
+
+    t_slug = tenant_id.lower()
+    existing = dict(storage.load_tokens("pipedrive", t_slug) or {})
+    api_token = (payload.api_token or "").strip()
+    api_domain = (payload.api_domain or "").strip()
+    cid = (payload.client_id or "").strip()
+    csec = (payload.client_secret or "").strip()
+
+    if api_token:
+        try:
+            info = await validate_pipedrive_api_token(api_token, api_domain)
+        except PipedriveError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Erro ao contatar o Pipedrive: {e}")
+
+        creds = {
+            "api_token": api_token,
+            "api_domain": info.get("api_domain") or normalize_pipedrive_domain(api_domain),
+            "company_name": info.get("company_name", ""),
+            "user_name": info.get("user_name", ""),
+            "email": info.get("email", ""),
+            "updated_at": int(time.time()),
+        }
+        storage.save_tokens("pipedrive", t_slug, creds)
+        comp = f" ({info['company_name']})" if info.get("company_name") else ""
+        return {
+            "status": "ok",
+            "connected": True,
+            "company_name": info.get("company_name", ""),
+            "api_domain": creds["api_domain"],
+            "message": f"Pipedrive conectado para '{tenant_id}'{comp} via API Token!",
+        }
+
+    effective_cid = cid or existing.get("client_id", "") or os.getenv("PIPEDRIVE_CLIENT_ID", "").strip()
+    effective_csec = csec or existing.get("client_secret", "") or os.getenv("PIPEDRIVE_CLIENT_SECRET", "").strip()
+    if not effective_cid or not effective_csec:
+        raise HTTPException(
+            status_code=400,
+            detail="Informe o API Token do Pipedrive OU o par Client ID + Client Secret para OAuth 2.0.",
+        )
+
+    creds = dict(existing)
+    creds.pop("api_token", None)
+    if cid:
+        creds["client_id"] = cid
+    if csec:
+        creds["client_secret"] = csec
+    if api_domain:
+        creds["api_domain"] = normalize_pipedrive_domain(api_domain)
+    creds["updated_at"] = int(time.time())
+    storage.save_tokens("pipedrive", t_slug, creds)
+    return {
+        "status": "ok",
+        "connected": bool(creds.get("access_token")),
+        "oauth_url": f"/oauth/login?service=pipedrive&tenant={t_slug}",
+        "message": f"Credenciais OAuth do Pipedrive salvas para '{tenant_id}'. Agora conclua a autorização.",
+    }
+
+
 # ==========================================
 # 3. Fluxo OAuth 2.1 no Navegador (1-Click)
 # ==========================================
@@ -601,6 +683,13 @@ async def oauth_login(
                 raise RuntimeError(
                     "client_id e client_secret da RD Station não configurados. "
                     "Informe-os no botão 'Configurar App' da RD Station ou defina RDSTATION_CLIENT_ID e RDSTATION_CLIENT_SECRET no .env."
+                )
+        elif service_clean == "pipedrive":
+            client_id, client_secret = resolve_pipedrive_oauth_credentials(storage, tenant)
+            if not client_id or not client_secret:
+                raise RuntimeError(
+                    "client_id e client_secret do Pipedrive não configurados. "
+                    "Informe-os no painel ou defina PIPEDRIVE_CLIENT_ID e PIPEDRIVE_CLIENT_SECRET no .env."
                 )
         else:
             client_id, client_secret = get_or_register_client(provider, redirect_uri, storage.data_dir)
@@ -708,6 +797,8 @@ async def oauth_callback(
             existing_rd = storage.load_tokens("rdstation", tenant) or {}
             if existing_rd.get("redirect_uri"):
                 tokens["redirect_uri"] = existing_rd["redirect_uri"]
+        if service == "pipedrive" and tokens.get("api_domain"):
+            tokens["api_domain"] = normalize_pipedrive_domain(tokens["api_domain"])
         storage.save_tokens(service, tenant, tokens)
 
         # Conecta a sessão imediatamente em segundo plano
@@ -753,6 +844,9 @@ async def list_tools_scoped(
     if resolved_service == "whatsapp":
         res = await whatsapp_mcp_server.list_tools(resolved_tenant)
         return {"service": "whatsapp", "tenant": resolved_tenant, "tools": [t.model_dump() for t in res.tools]}
+    if resolved_service == "pipedrive":
+        res = await pipedrive_mcp_server.list_tools(resolved_tenant)
+        return {"service": "pipedrive", "tenant": resolved_tenant, "tools": [t.model_dump() for t in res.tools]}
 
     try:
         response = await session_manager.run_with_session(
@@ -807,6 +901,9 @@ async def call_tool_scoped(
     if resolved_service == "whatsapp":
         res = await whatsapp_mcp_server.call_tool(resolved_tenant, tool_name, arguments)
         return {"service": "whatsapp", "tenant": resolved_tenant, "result": res.model_dump()}
+    if resolved_service == "pipedrive":
+        res = await pipedrive_mcp_server.call_tool(resolved_tenant, tool_name, arguments)
+        return {"service": "pipedrive", "tenant": resolved_tenant, "result": res.model_dump()}
 
     try:
         result = await session_manager.run_with_session(
@@ -868,6 +965,17 @@ async def reconnect_scoped(service: str, tenant: str, request: Request):
         try:
             st = await whatsapp_client.get_status(resolved_tenant)
             return {"status": "ok", "state": st.get("state"), "message": f"WhatsApp ({resolved_tenant}) verificado: estado '{st.get('state')}'."}
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+    if resolved_service == "pipedrive":
+        try:
+            creds = pipedrive_mcp_server.client.load_credentials(resolved_tenant)
+            if creds.get("api_token"):
+                info = await validate_pipedrive_api_token(creds["api_token"], creds.get("api_domain"))
+                comp = f" ({info['company_name']})" if info.get("company_name") else ""
+                return {"status": "ok", "message": f"API Token Pipedrive ({resolved_tenant}{comp}) validado!"}
+            await pipedrive_mcp_server.client._resolve_auth(resolved_tenant, force_refresh=True)
+            return {"status": "ok", "message": f"Token OAuth Pipedrive ({resolved_tenant}) renovado com sucesso!"}
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 

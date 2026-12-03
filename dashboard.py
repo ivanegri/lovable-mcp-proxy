@@ -36,6 +36,8 @@ def get_dashboard_html() -> str:
       --rdstation-gradient: linear-gradient(135deg, #00b8d9 0%, #2563eb 100%);
       --whatsapp: #25d366;
       --whatsapp-gradient: linear-gradient(135deg, #25d366 0%, #128c7e 100%);
+      --pipedrive: #017737;
+      --pipedrive-gradient: linear-gradient(135deg, #017737 0%, #16a34a 100%);
       --success: #10b981;
       --warning: #f59e0b;
       --danger: #ef4444;
@@ -424,6 +426,20 @@ def get_dashboard_html() -> str:
       filter: brightness(1.1);
     }
 
+    .service-pipedrive::before {
+      background: var(--pipedrive-gradient);
+    }
+
+    .btn-pipedrive {
+      background: var(--pipedrive-gradient);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-pipedrive:hover {
+      filter: brightness(1.1);
+    }
+
     .service-header {
       display: flex;
       justify-content: space-between;
@@ -687,6 +703,13 @@ def get_dashboard_html() -> str:
           <p>Contas WhatsApp Ativas</p>
         </div>
       </div>
+      <div class="stat-card">
+        <div class="stat-icon" style="background: rgba(22, 163, 74, 0.15); color: #22c55e;">🎯</div>
+        <div class="stat-meta">
+          <h3 id="stat-pipedrive-connected">0</h3>
+          <p>Contas Pipedrive Ativas</p>
+        </div>
+      </div>
     </div>
 
     <!-- Tenants Section -->
@@ -913,6 +936,48 @@ def get_dashboard_html() -> str:
     </div>
   </div>
 
+  <!-- Modal: Credenciais Pipedrive -->
+  <div id="modal-pipedrive" class="modal-overlay">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="pipedrive-modal-title">Configurar Pipedrive CRM</h2>
+        <button class="close-btn" onclick="closeModal('modal-pipedrive')">&times;</button>
+      </div>
+      <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
+        <strong>Modo rápido (API Token):</strong> gere em <em>Configurações &gt; Preferências pessoais &gt; API</em> no Pipedrive.<br>
+        <strong>Modo OAuth 2.0 (opcional):</strong> deixe o API Token vazio e informe <code>Client ID</code> + <code>Client Secret</code> do Pipedrive Developer Hub.<br>
+        Callback URL OAuth: <code id="pipedrive-callback-url" style="color: #86efac;"></code>
+        <button type="button" class="copy-snippet-btn" style="margin-left: 6px;" onclick="copyText(document.getElementById('pipedrive-callback-url').innerText)">Copiar</button>
+      </p>
+      <form id="form-pipedrive" onsubmit="handlePipedriveSave(event)">
+        <input type="hidden" id="pipedrive-tenant">
+        <div class="form-group">
+          <label>API Token Pessoal (recomendado — conexão instantânea)</label>
+          <input type="password" id="pipedrive-api-token" class="form-control" autocomplete="new-password" placeholder="Seu Personal API Token do Pipedrive">
+        </div>
+        <div class="form-group">
+          <label>Domínio da Empresa (opcional — detectado automaticamente)</label>
+          <input type="text" id="pipedrive-api-domain" class="form-control" autocomplete="off" placeholder="ex: suaempresa.pipedrive.com">
+        </div>
+        <div style="border-top: 1px solid rgba(255,255,255,0.08); margin: 16px 0 12px; padding-top: 12px; font-size: 12px; color: var(--text-muted);">
+          Ou use OAuth 2.0 (caso queira conectar via App do Developer Hub):
+        </div>
+        <div class="form-group">
+          <label>OAuth Client ID (opcional)</label>
+          <input type="text" id="pipedrive-client-id" class="form-control" autocomplete="off" placeholder="Client ID do app Pipedrive">
+        </div>
+        <div class="form-group">
+          <label>OAuth Client Secret (opcional)</label>
+          <input type="password" id="pipedrive-client-secret" class="form-control" autocomplete="new-password" placeholder="Client Secret do app Pipedrive">
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px;">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-pipedrive')">Cancelar</button>
+          <button type="submit" class="btn btn-pipedrive">Validar &amp; Conectar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Modal: Setup / Configuração do Agente -->
   <div id="modal-agent-setup" class="modal-overlay">
     <div class="modal-card">
@@ -1046,7 +1111,7 @@ def get_dashboard_html() -> str:
     }
 
     function clearDashboardView() {
-      ['stat-lovable-connected', 'stat-uscreen-connected', 'stat-meta-connected', 'stat-yungas-connected', 'stat-sults-connected', 'stat-omie-connected', 'stat-rdstation-connected', 'stat-whatsapp-connected', 'stat-total-tenants'].forEach(id => {
+      ['stat-lovable-connected', 'stat-uscreen-connected', 'stat-meta-connected', 'stat-yungas-connected', 'stat-sults-connected', 'stat-omie-connected', 'stat-rdstation-connected', 'stat-whatsapp-connected', 'stat-pipedrive-connected', 'stat-total-tenants'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.innerText = '0';
       });
@@ -1115,6 +1180,7 @@ def get_dashboard_html() -> str:
       let omieCount = 0;
       let rdstationCount = 0;
       let whatsappCount = 0;
+      let pipedriveCount = 0;
       const tenantKeys = Object.keys(tenants);
 
       tokensStatus.forEach(t => {
@@ -1127,6 +1193,7 @@ def get_dashboard_html() -> str:
           if (t.service === 'omie') omieCount++;
           if (t.service === 'rdstation') rdstationCount++;
           if (t.service === 'whatsapp') whatsappCount++;
+          if (t.service === 'pipedrive') pipedriveCount++;
         }
       });
 
@@ -1138,6 +1205,7 @@ def get_dashboard_html() -> str:
       document.getElementById('stat-omie-connected').innerText = omieCount;
       document.getElementById('stat-rdstation-connected').innerText = rdstationCount;
       document.getElementById('stat-whatsapp-connected').innerText = whatsappCount;
+      document.getElementById('stat-pipedrive-connected').innerText = pipedriveCount;
       document.getElementById('stat-total-tenants').innerText = tenantKeys.length;
 
       const container = document.getElementById('tenants-list');
@@ -1157,6 +1225,7 @@ def get_dashboard_html() -> str:
         const omieStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'omie') || {};
         const rdStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'rdstation') || {};
         const waStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'whatsapp') || {};
+        const pdStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'pipedrive') || {};
 
         return `
           <div class="tenant-card">
@@ -1415,6 +1484,38 @@ def get_dashboard_html() -> str:
                   ` : ''}
                 </div>
               </div>
+
+              <!-- Pipedrive CRM Service -->
+              <div class="service-box service-pipedrive">
+                <div class="service-header">
+                  <div class="service-name">
+                    <span style="color: var(--pipedrive); font-size: 18px;">🎯</span> Pipedrive MCP
+                  </div>
+                  <span class="status-pill ${pdStatus.connected ? 'status-connected' : 'status-disconnected'}">
+                    ${pdStatus.connected ? 'Conectado' : 'Desconectado'}
+                  </span>
+                </div>
+                <div class="service-details">
+                  ${pdStatus.connected ? `
+                    Modo: <strong>${pdStatus.auth_mode === 'oauth' ? 'OAuth 2.0' : 'API Token'}</strong>${pdStatus.company_name ? ` — <strong>${escapeHtml(pdStatus.company_name)}</strong>` : ''}.<br>
+                    Deals, Persons, Organizations, Leads, Activities, Notes, Pipelines, Stages, Products e Webhooks (API v2 + v1).
+                  ` : 'Nenhuma conta Pipedrive vinculada a este tenant. Configure com API Token ou OAuth 2.0.'}
+                </div>
+                <div class="service-actions">
+                  <button class="btn btn-pipedrive btn-sm" onclick="openPipedriveModal('${tId}')">
+                    ${pdStatus.connected ? '🔄 Editar Credenciais' : '🎯 Conectar Pipedrive'}
+                  </button>
+                  ${pdStatus.has_client_creds && !pdStatus.connected ? `
+                    <a href="/oauth/login?service=pipedrive&tenant=${tId}" class="btn btn-secondary btn-sm">🔐 Autorizar OAuth</a>
+                  ` : ''}
+                  ${pdStatus.connected ? `
+                    <button class="btn btn-secondary btn-sm" onclick="forceRefreshToken('pipedrive', '${tId}')">⚡ Validar / Renovar</button>
+                    <button class="btn btn-secondary btn-sm" onclick="inspectTools('pipedrive', '${tId}')">🛠️ Ver Tools</button>
+                    <button class="btn btn-secondary btn-sm" onclick="showAgentSetup('pipedrive', '${tId}', '${tenant.api_key}')">🤖 Setup Agente</button>
+                    <button class="btn btn-danger-outline btn-sm" onclick="disconnectService('pipedrive', '${tId}')">Desconectar</button>
+                  ` : ''}
+                </div>
+              </div>
             </div>
           </div>
         `;
@@ -1427,6 +1528,50 @@ def get_dashboard_html() -> str:
       document.getElementById('whatsapp-modal-title').innerText = `Configurar WhatsApp (${tenant})`;
       document.getElementById('whatsapp-webhook-url').innerText = `${window.location.origin}/webhooks/whatsapp/${tenant}`;
       document.getElementById('modal-whatsapp').style.display = 'flex';
+    }
+
+    function openPipedriveModal(tenant) {
+      document.getElementById('form-pipedrive').reset();
+      document.getElementById('pipedrive-tenant').value = tenant;
+      document.getElementById('pipedrive-modal-title').innerText = `Configurar Pipedrive (${tenant})`;
+      document.getElementById('pipedrive-callback-url').innerText = `${window.location.origin}/oauth/callback`;
+      document.getElementById('modal-pipedrive').style.display = 'flex';
+    }
+
+    async function handlePipedriveSave(e) {
+      e.preventDefault();
+      const tenant = document.getElementById('pipedrive-tenant').value;
+      const api_token = document.getElementById('pipedrive-api-token').value.trim();
+      const api_domain = document.getElementById('pipedrive-api-domain').value.trim();
+      const client_id = document.getElementById('pipedrive-client-id').value.trim();
+      const client_secret = document.getElementById('pipedrive-client-secret').value.trim();
+      try {
+        const resp = await fetch(`/api/tenants/${tenant}/pipedrive/credentials`, {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            api_token: api_token || null,
+            api_domain: api_domain || null,
+            client_id: client_id || null,
+            client_secret: client_secret || null
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showToast(`❌ Falha ao configurar Pipedrive: ${escapeHtml(data.detail || JSON.stringify(data))}`, 'error');
+          return;
+        }
+        closeModal('modal-pipedrive');
+        if (data.oauth_url && !data.connected) {
+          showToast('🔐 Credenciais OAuth salvas! Redirecionando para o Pipedrive...');
+          window.location.href = data.oauth_url;
+          return;
+        }
+        showToast(`🎉 ${data.message || 'Pipedrive conectado!'}`);
+        loadTenantsData();
+      } catch (err) {
+        showToast(`Erro: ${err.message}`, 'error');
+      }
     }
 
     async function handleWhatsAppSave(e) {

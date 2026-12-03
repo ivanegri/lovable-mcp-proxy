@@ -102,7 +102,7 @@ def resolve_target(
 
 
 class MCPGateway:
-    def __init__(self, storage: StorageManager, session_manager: SessionManager, meta_mcp_server: Optional[Any] = None, yungas_mcp_server: Optional[Any] = None, sults_mcp_server: Optional[Any] = None, omie_mcp_server: Optional[Any] = None, rdstation_mcp_server: Optional[Any] = None, whatsapp_mcp_server: Optional[Any] = None):
+    def __init__(self, storage: StorageManager, session_manager: SessionManager, meta_mcp_server: Optional[Any] = None, yungas_mcp_server: Optional[Any] = None, sults_mcp_server: Optional[Any] = None, omie_mcp_server: Optional[Any] = None, rdstation_mcp_server: Optional[Any] = None, whatsapp_mcp_server: Optional[Any] = None, pipedrive_mcp_server: Optional[Any] = None):
         self.storage = storage
         self.sessions = session_manager
         self.meta_mcp = meta_mcp_server
@@ -111,11 +111,12 @@ class MCPGateway:
         self.omie_mcp = omie_mcp_server
         self.rdstation_mcp = rdstation_mcp_server
         self.whatsapp_mcp = whatsapp_mcp_server
+        self.pipedrive_mcp = pipedrive_mcp_server
 
         self.server = Server(
             "mcp-multi-tenant-bridge",
-            version="2.5.0",
-            instructions="Gateway MCP multi-tenant para Lovable, Uscreen, Meta Ads, Yungas, Sults, Omie ERP, RD Station e WhatsApp.",
+            version="2.6.0",
+            instructions="Gateway MCP multi-tenant para Lovable, Uscreen, Meta Ads, Yungas, Sults, Omie ERP, RD Station, WhatsApp e Pipedrive.",
             on_list_tools=self._on_list_tools,
             on_call_tool=self._on_call_tool,
             on_list_resources=self._on_list_resources,
@@ -170,6 +171,8 @@ class MCPGateway:
             return await self.rdstation_mcp.list_tools(tenant)
         if service == "whatsapp" and self.whatsapp_mcp:
             return await self.whatsapp_mcp.list_tools(tenant)
+        if service == "pipedrive" and self.pipedrive_mcp:
+            return await self.pipedrive_mcp.list_tools(tenant)
         return await self.sessions.run_with_session(
             service, tenant, lambda s: s.list_tools(params=params), retry_any_error=True
         )
@@ -188,6 +191,8 @@ class MCPGateway:
             return await self.rdstation_mcp.call_tool(tenant, params.name, params.arguments or {})
         if service == "whatsapp" and self.whatsapp_mcp:
             return await self.whatsapp_mcp.call_tool(tenant, params.name, params.arguments or {})
+        if service == "pipedrive" and self.pipedrive_mcp:
+            return await self.pipedrive_mcp.call_tool(tenant, params.name, params.arguments or {})
         try:
             return await self.sessions.run_with_session(
                 service, tenant, lambda s: s.call_tool(params.name, params.arguments or {})

@@ -156,6 +156,19 @@ PROVIDERS: Dict[str, OAuthProvider] = {
         token_auth_method="none",
         resource=None,
         default_grant_types=[]
+    ),
+    # Pipedrive CRM: servidor MCP local (API v2 + v1); API Token (x-api-token) ou OAuth 2.0
+    "pipedrive": OAuthProvider(
+        service_id="pipedrive",
+        name="Pipedrive",
+        mcp_url="local://pipedrive",
+        registration_endpoint="",
+        authorization_endpoint=os.getenv("PIPEDRIVE_AUTH_ENDPOINT", "https://oauth.pipedrive.com/oauth/authorize"),
+        token_endpoint=os.getenv("PIPEDRIVE_TOKEN_ENDPOINT", "https://oauth.pipedrive.com/oauth/token"),
+        scopes="",
+        token_auth_method="client_secret_basic",
+        resource=None,
+        default_grant_types=["authorization_code", "refresh_token"]
     )
 }
 
@@ -348,7 +361,7 @@ def build_authorization_url(
     state: str
 ) -> str:
     """Constrói a URL de autorização OAuth 2.1 com PKCE para o usuário abrir no navegador."""
-    if provider.service_id == "rdstation":
+    if provider.service_id in ("rdstation", "pipedrive"):
         params = {
             "client_id": client_id,
             "redirect_uri": redirect_uri,
@@ -398,6 +411,33 @@ def exchange_code_for_tokens(
         )
         try:
             with urllib.request.urlopen(rd_req, timeout=20) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as he:
+            body = ""
+            try:
+                body = he.read().decode("utf-8", errors="replace")[:500]
+            except Exception:
+                pass
+            raise RuntimeError(f"Erro na troca de código no {provider.name} ({he.code}): {body}")
+    if provider.service_id == "pipedrive":
+        pd_data = urllib.parse.urlencode({
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+        }).encode("utf-8")
+        creds = f"{client_id}:{client_secret or ''}".encode("utf-8")
+        pd_req = urllib.request.Request(
+            provider.token_endpoint,
+            data=pd_data,
+            headers={
+                "Authorization": "Basic " + base64.b64encode(creds).decode("utf-8"),
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "application/json",
+                "User-Agent": "MCP-Proxy-Hub",
+            },
+        )
+        try:
+            with urllib.request.urlopen(pd_req, timeout=20) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as he:
             body = ""
@@ -476,6 +516,33 @@ def refresh_access_token(
     refresh_token_str: str
 ) -> Dict[str, Any]:
     """Renova o access_token usando o refresh_token."""
+    if provider.service_id == "pipedrive":
+        pd_data = urllib.parse.urlencode({
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+        }).encode("utf-8")
+        creds = f"{client_id}:{client_secret or ''}".encode("utf-8")
+        pd_req = urllib.request.Request(
+            provider.token_endpoint,
+            data=pd_data,
+            headers={
+                "Authorization": "Basic " + base64.b64encode(creds).decode("utf-8"),
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "application/json",
+                "User-Agent": "MCP-Proxy-Hub",
+            },
+        )
+        try:
+            with urllib.request.urlopen(pd_req, timeout=20) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as he:
+            body = ""
+            try:
+                body = he.read().decode("utf-8", errors="replace")[:500]
+            except Exception:
+                pass
+            raise RuntimeError(f"Erro na troca de código no {provider.name} ({he.code}): {body}")
     post_data = {
         "grant_type": "refresh_token",
         "refresh_token": refresh_token_str,

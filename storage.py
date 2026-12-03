@@ -120,6 +120,7 @@ class StorageManager:
             self.delete_tokens("omie", tenant_id)
             self.delete_tokens("rdstation", tenant_id)
             self.delete_tokens("whatsapp", tenant_id)
+            self.delete_tokens("pipedrive", tenant_id)
             return True
         return False
 
@@ -186,7 +187,7 @@ class StorageManager:
         """Lista o status de tokens de todos os pares (serviço, tenant) existentes."""
         records = []
         tenants = self.get_all_tenants()
-        services = ["lovable", "uscreen", "meta", "yungas", "sults", "omie", "rdstation", "whatsapp"]
+        services = ["lovable", "uscreen", "meta", "yungas", "sults", "omie", "rdstation", "whatsapp", "pipedrive"]
 
         for t_id, t_info in tenants.items():
             for s in services:
@@ -212,14 +213,19 @@ class StorageManager:
                     and os.getenv("EVOLUTION_API_KEY", "").strip()
                     and os.getenv("EVOLUTION_INSTANCE", "").strip()
                 )
+                has_pipedrive_env = bool(
+                    s == "pipedrive" and t_id == "default"
+                    and os.getenv("PIPEDRIVE_API_TOKEN", "").strip()
+                )
                 has_tokens = (
                     (has_v1 or has_v2) if s == "sults" else (
-                        has_yungas_env or has_omie_env or has_whatsapp_env or (
+                        has_yungas_env or has_omie_env or has_whatsapp_env or has_pipedrive_env or (
                             tokens is not None and bool(
                                 tokens.get("access_token") or tokens.get("token") or
                                 (s == "yungas" and tokens.get("client_id") and tokens.get("client_secret")) or
                                 (s == "omie" and tokens.get("app_key") and tokens.get("app_secret")) or
-                                (s == "whatsapp" and tokens.get("instance_name") and (tokens.get("evolution_url") or os.getenv("EVOLUTION_API_URL", "").strip()))
+                                (s == "whatsapp" and tokens.get("instance_name") and (tokens.get("evolution_url") or os.getenv("EVOLUTION_API_URL", "").strip())) or
+                                (s == "pipedrive" and tokens.get("api_token"))
                             )
                         )
                     )
@@ -248,5 +254,13 @@ class StorageManager:
                     rec["uses_custom_app"] = bool(tokens and tokens.get("client_id") and tokens.get("client_secret"))
                 if s == "whatsapp":
                     rec["instance_name"] = (tokens.get("instance_name") if tokens else "") or (os.getenv("EVOLUTION_INSTANCE", "") if t_id == "default" else "")
+                if s == "pipedrive":
+                    pd_cid = (tokens.get("client_id") if tokens else "") or os.getenv("PIPEDRIVE_CLIENT_ID", "")
+                    pd_csec = (tokens.get("client_secret") if tokens else "") or os.getenv("PIPEDRIVE_CLIENT_SECRET", "")
+                    has_api_tok = bool((tokens and tokens.get("api_token")) or has_pipedrive_env)
+                    rec["auth_mode"] = "api_token" if has_api_tok else ("oauth" if (tokens and tokens.get("access_token")) else None)
+                    rec["company_name"] = (tokens.get("company_name") if tokens else "") or ""
+                    rec["api_domain"] = (tokens.get("api_domain") if tokens else "") or (os.getenv("PIPEDRIVE_API_DOMAIN", "") if t_id == "default" else "")
+                    rec["has_client_creds"] = bool(pd_cid.strip() and pd_csec.strip())
                 records.append(rec)
         return records
