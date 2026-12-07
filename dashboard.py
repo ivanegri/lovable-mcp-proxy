@@ -38,6 +38,8 @@ def get_dashboard_html() -> str:
       --whatsapp-gradient: linear-gradient(135deg, #25d366 0%, #128c7e 100%);
       --pipedrive: #017737;
       --pipedrive-gradient: linear-gradient(135deg, #017737 0%, #16a34a 100%);
+      --shopify: #95bf47;
+      --shopify-gradient: linear-gradient(135deg, #95bf47 0%, #5e8e3e 100%);
       --success: #10b981;
       --warning: #f59e0b;
       --danger: #ef4444;
@@ -440,6 +442,20 @@ def get_dashboard_html() -> str:
       filter: brightness(1.1);
     }
 
+    .service-shopify::before {
+      background: var(--shopify-gradient);
+    }
+
+    .btn-shopify {
+      background: var(--shopify-gradient);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-shopify:hover {
+      filter: brightness(1.1);
+    }
+
     .service-header {
       display: flex;
       justify-content: space-between;
@@ -710,6 +726,13 @@ def get_dashboard_html() -> str:
           <p>Contas Pipedrive Ativas</p>
         </div>
       </div>
+      <div class="stat-card">
+        <div class="stat-icon" style="background: rgba(149, 191, 71, 0.18); color: #95bf47;">🛍️</div>
+        <div class="stat-meta">
+          <h3 id="stat-shopify-connected">0</h3>
+          <p>Lojas Shopify Ativas</p>
+        </div>
+      </div>
     </div>
 
     <!-- Tenants Section -->
@@ -978,6 +1001,51 @@ def get_dashboard_html() -> str:
     </div>
   </div>
 
+  <!-- Modal: Credenciais Shopify -->
+  <div id="modal-shopify" class="modal-overlay">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="shopify-modal-title">Configurar Shopify Admin API</h2>
+        <button class="close-btn" onclick="closeModal('modal-shopify')">&times;</button>
+      </div>
+      <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
+        <strong>Modo 1 (Access Token):</strong> cole o Admin API Access Token (<code>shpat_...</code>).<br>
+        <strong>Modo 2 (Dev Dashboard — Client Credentials):</strong> informe <code>Client ID</code> e <code>Client Secret</code>; o proxy renova automaticamente o token de 24h.<br>
+        Versionamento trimestral: <a href="https://shopify.dev/docs/api/usage/versioning" target="_blank" style="color: #bef264;">shopify.dev/docs/api/usage/versioning</a>.
+      </p>
+      <form id="form-shopify" onsubmit="handleShopifySave(event)">
+        <input type="hidden" id="shopify-tenant">
+        <div class="form-group">
+          <label>Domínio da Loja Shopify</label>
+          <input type="text" id="shopify-shop-domain" class="form-control" autocomplete="off" placeholder="ex: minhaloja.myshopify.com" required>
+        </div>
+        <div class="form-group">
+          <label>Versão da API (trimestral YYYY-MM)</label>
+          <input type="text" id="shopify-api-version" class="form-control" autocomplete="off" value="2026-10" placeholder="ex: 2026-10, 2026-07, 2026-04">
+        </div>
+        <div class="form-group">
+          <label>Admin API Access Token (opcional se usar Client Credentials)</label>
+          <input type="password" id="shopify-access-token" class="form-control" autocomplete="new-password" placeholder="shpat_...">
+        </div>
+        <div style="border-top: 1px solid rgba(255,255,255,0.08); margin: 16px 0 12px; padding-top: 12px; font-size: 12px; color: var(--text-muted);">
+          Ou use Client Credentials Grant (Shopify Dev Dashboard — renovação automática 24h):
+        </div>
+        <div class="form-group">
+          <label>Client ID (opcional)</label>
+          <input type="text" id="shopify-client-id" class="form-control" autocomplete="off" placeholder="Client ID do app Shopify">
+        </div>
+        <div class="form-group">
+          <label>Client Secret (opcional)</label>
+          <input type="password" id="shopify-client-secret" class="form-control" autocomplete="new-password" placeholder="Client Secret do app Shopify">
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px;">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-shopify')">Cancelar</button>
+          <button type="submit" class="btn btn-shopify">Validar &amp; Conectar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Modal: Setup / Configuração do Agente -->
   <div id="modal-agent-setup" class="modal-overlay">
     <div class="modal-card">
@@ -1111,7 +1179,7 @@ def get_dashboard_html() -> str:
     }
 
     function clearDashboardView() {
-      ['stat-lovable-connected', 'stat-uscreen-connected', 'stat-meta-connected', 'stat-yungas-connected', 'stat-sults-connected', 'stat-omie-connected', 'stat-rdstation-connected', 'stat-whatsapp-connected', 'stat-pipedrive-connected', 'stat-total-tenants'].forEach(id => {
+      ['stat-lovable-connected', 'stat-uscreen-connected', 'stat-meta-connected', 'stat-yungas-connected', 'stat-sults-connected', 'stat-omie-connected', 'stat-rdstation-connected', 'stat-whatsapp-connected', 'stat-pipedrive-connected', 'stat-shopify-connected', 'stat-total-tenants'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.innerText = '0';
       });
@@ -1181,6 +1249,7 @@ def get_dashboard_html() -> str:
       let rdstationCount = 0;
       let whatsappCount = 0;
       let pipedriveCount = 0;
+      let shopifyCount = 0;
       const tenantKeys = Object.keys(tenants);
 
       tokensStatus.forEach(t => {
@@ -1194,6 +1263,7 @@ def get_dashboard_html() -> str:
           if (t.service === 'rdstation') rdstationCount++;
           if (t.service === 'whatsapp') whatsappCount++;
           if (t.service === 'pipedrive') pipedriveCount++;
+          if (t.service === 'shopify') shopifyCount++;
         }
       });
 
@@ -1206,6 +1276,7 @@ def get_dashboard_html() -> str:
       document.getElementById('stat-rdstation-connected').innerText = rdstationCount;
       document.getElementById('stat-whatsapp-connected').innerText = whatsappCount;
       document.getElementById('stat-pipedrive-connected').innerText = pipedriveCount;
+      document.getElementById('stat-shopify-connected').innerText = shopifyCount;
       document.getElementById('stat-total-tenants').innerText = tenantKeys.length;
 
       const container = document.getElementById('tenants-list');
@@ -1226,6 +1297,7 @@ def get_dashboard_html() -> str:
         const rdStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'rdstation') || {};
         const waStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'whatsapp') || {};
         const pdStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'pipedrive') || {};
+        const shopifyStatus = tokensStatus.find(s => s.tenant_id === tId && s.service === 'shopify') || {};
 
         return `
           <div class="tenant-card">
@@ -1516,6 +1588,35 @@ def get_dashboard_html() -> str:
                   ` : ''}
                 </div>
               </div>
+
+              <!-- Shopify Admin Service -->
+              <div class="service-box service-shopify">
+                <div class="service-header">
+                  <div class="service-name">
+                    <span style="color: var(--shopify); font-size: 18px;">🛍️</span> Shopify MCP
+                  </div>
+                  <span class="status-pill ${shopifyStatus.connected ? 'status-connected' : 'status-disconnected'}">
+                    ${shopifyStatus.connected ? 'Conectado' : 'Desconectado'}
+                  </span>
+                </div>
+                <div class="service-details">
+                  ${shopifyStatus.connected ? `
+                    Loja: <strong>${escapeHtml(shopifyStatus.shop_name || shopifyStatus.shop_domain || 'Shopify')}</strong> — API <strong>${escapeHtml(shopifyStatus.api_version || '2026-10')}</strong> (${shopifyStatus.auth_mode === 'client_credentials' ? 'Client Credentials' : 'Access Token'}).<br>
+                    30 tools GraphQL &amp; REST (Produtos, Coleções, Pedidos, Clientes, Estoque, Descontos e Webhooks).
+                  ` : 'Nenhuma loja Shopify vinculada a este tenant. Configure com Access Token ou Client Credentials.'}
+                </div>
+                <div class="service-actions">
+                  <button class="btn btn-shopify btn-sm" onclick="openShopifyModal('${tId}')">
+                    ${shopifyStatus.connected ? '🔄 Editar Loja' : '🛍️ Conectar Shopify'}
+                  </button>
+                  ${shopifyStatus.connected ? `
+                    <button class="btn btn-secondary btn-sm" onclick="forceRefreshToken('shopify', '${tId}')">⚡ Validar / Renovar</button>
+                    <button class="btn btn-secondary btn-sm" onclick="inspectTools('shopify', '${tId}')">🛠️ Ver Tools</button>
+                    <button class="btn btn-secondary btn-sm" onclick="showAgentSetup('shopify', '${tId}', '${tenant.api_key}')">🤖 Setup Agente</button>
+                    <button class="btn btn-danger-outline btn-sm" onclick="disconnectService('shopify', '${tId}')">Desconectar</button>
+                  ` : ''}
+                </div>
+              </div>
             </div>
           </div>
         `;
@@ -1568,6 +1669,47 @@ def get_dashboard_html() -> str:
           return;
         }
         showToast(`🎉 ${data.message || 'Pipedrive conectado!'}`);
+        loadTenantsData();
+      } catch (err) {
+        showToast(`Erro: ${err.message}`, 'error');
+      }
+    }
+
+    function openShopifyModal(tenant) {
+      document.getElementById('form-shopify').reset();
+      document.getElementById('shopify-tenant').value = tenant;
+      document.getElementById('shopify-api-version').value = '2026-10';
+      document.getElementById('shopify-modal-title').innerText = `Configurar Shopify (${tenant})`;
+      document.getElementById('modal-shopify').style.display = 'flex';
+    }
+
+    async function handleShopifySave(e) {
+      e.preventDefault();
+      const tenant = document.getElementById('shopify-tenant').value;
+      const shop_domain = document.getElementById('shopify-shop-domain').value.trim();
+      const api_version = document.getElementById('shopify-api-version').value.trim();
+      const access_token = document.getElementById('shopify-access-token').value.trim();
+      const client_id = document.getElementById('shopify-client-id').value.trim();
+      const client_secret = document.getElementById('shopify-client-secret').value.trim();
+      try {
+        const resp = await fetch(`/api/tenants/${tenant}/shopify/credentials`, {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            shop_domain,
+            api_version: api_version || null,
+            access_token: access_token || null,
+            client_id: client_id || null,
+            client_secret: client_secret || null
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showToast(`❌ Falha ao configurar Shopify: ${escapeHtml(data.detail || JSON.stringify(data))}`, 'error');
+          return;
+        }
+        closeModal('modal-shopify');
+        showToast(`🎉 ${data.message || 'Shopify conectada!'}`);
         loadTenantsData();
       } catch (err) {
         showToast(`Erro: ${err.message}`, 'error');

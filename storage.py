@@ -121,6 +121,7 @@ class StorageManager:
             self.delete_tokens("rdstation", tenant_id)
             self.delete_tokens("whatsapp", tenant_id)
             self.delete_tokens("pipedrive", tenant_id)
+            self.delete_tokens("shopify", tenant_id)
             return True
         return False
 
@@ -187,7 +188,7 @@ class StorageManager:
         """Lista o status de tokens de todos os pares (serviço, tenant) existentes."""
         records = []
         tenants = self.get_all_tenants()
-        services = ["lovable", "uscreen", "meta", "yungas", "sults", "omie", "rdstation", "whatsapp", "pipedrive"]
+        services = ["lovable", "uscreen", "meta", "yungas", "sults", "omie", "rdstation", "whatsapp", "pipedrive", "shopify"]
 
         for t_id, t_info in tenants.items():
             for s in services:
@@ -217,15 +218,24 @@ class StorageManager:
                     s == "pipedrive" and t_id == "default"
                     and os.getenv("PIPEDRIVE_API_TOKEN", "").strip()
                 )
+                has_shopify_env = bool(
+                    s == "shopify" and t_id == "default"
+                    and os.getenv("SHOPIFY_SHOP_DOMAIN", "").strip()
+                    and (
+                        os.getenv("SHOPIFY_ACCESS_TOKEN", "").strip()
+                        or (os.getenv("SHOPIFY_CLIENT_ID", "").strip() and os.getenv("SHOPIFY_CLIENT_SECRET", "").strip())
+                    )
+                )
                 has_tokens = (
                     (has_v1 or has_v2) if s == "sults" else (
-                        has_yungas_env or has_omie_env or has_whatsapp_env or has_pipedrive_env or (
+                        has_yungas_env or has_omie_env or has_whatsapp_env or has_pipedrive_env or has_shopify_env or (
                             tokens is not None and bool(
                                 tokens.get("access_token") or tokens.get("token") or
                                 (s == "yungas" and tokens.get("client_id") and tokens.get("client_secret")) or
                                 (s == "omie" and tokens.get("app_key") and tokens.get("app_secret")) or
                                 (s == "whatsapp" and tokens.get("instance_name") and (tokens.get("evolution_url") or os.getenv("EVOLUTION_API_URL", "").strip())) or
-                                (s == "pipedrive" and tokens.get("api_token"))
+                                (s == "pipedrive" and tokens.get("api_token")) or
+                                (s == "shopify" and tokens.get("shop_domain") and (tokens.get("access_token") or (tokens.get("client_id") and tokens.get("client_secret"))))
                             )
                         )
                     )
@@ -262,5 +272,14 @@ class StorageManager:
                     rec["company_name"] = (tokens.get("company_name") if tokens else "") or ""
                     rec["api_domain"] = (tokens.get("api_domain") if tokens else "") or (os.getenv("PIPEDRIVE_API_DOMAIN", "") if t_id == "default" else "")
                     rec["has_client_creds"] = bool(pd_cid.strip() and pd_csec.strip())
+                if s == "shopify":
+                    rec["shop_domain"] = (tokens.get("shop_domain") if tokens else "") or (os.getenv("SHOPIFY_SHOP_DOMAIN", "") if t_id == "default" else "")
+                    rec["shop_name"] = (tokens.get("shop_name") if tokens else "") or ""
+                    rec["api_version"] = (tokens.get("api_version") if tokens else "") or os.getenv("SHOPIFY_API_VERSION", "2026-10")
+                    uses_cc = bool(
+                        (tokens and tokens.get("client_id") and tokens.get("client_secret"))
+                        or (t_id == "default" and os.getenv("SHOPIFY_CLIENT_ID", "").strip() and os.getenv("SHOPIFY_CLIENT_SECRET", "").strip())
+                    )
+                    rec["auth_mode"] = "client_credentials" if uses_cc else ("access_token" if has_tokens else None)
                 records.append(rec)
         return records

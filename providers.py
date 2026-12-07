@@ -169,6 +169,19 @@ PROVIDERS: Dict[str, OAuthProvider] = {
         token_auth_method="client_secret_basic",
         resource=None,
         default_grant_types=["authorization_code", "refresh_token"]
+    ),
+    # Shopify Admin API: servidor MCP local (GraphQL + REST versionada trimestralmente); Access Token ou Client Credentials
+    "shopify": OAuthProvider(
+        service_id="shopify",
+        name="Shopify",
+        mcp_url="local://shopify",
+        registration_endpoint="",
+        authorization_endpoint="",
+        token_endpoint="",
+        scopes="",
+        token_auth_method="none",
+        resource=None,
+        default_grant_types=["client_credentials"]
     )
 }
 

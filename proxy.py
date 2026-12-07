@@ -64,6 +64,14 @@ from pipedrive_client import (
     normalize_api_domain as normalize_pipedrive_domain,
     PipedriveError,
 )
+from shopify_mcp_server import ShopifyMCPServer
+from shopify_client import (
+    validate_shopify_credentials,
+    request_client_credentials_token as request_shopify_cc_token,
+    normalize_shop_domain as normalize_shopify_domain,
+    normalize_api_version as normalize_shopify_api_version,
+    ShopifyError,
+)
 
 DATA_DIR = os.getenv("DATA_DIR", "/app/data")
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
@@ -82,6 +90,7 @@ whatsapp_client = EvolutionWhatsAppClient(storage)
 whatsapp_worker = WhatsAppWorker(whatsapp_db, whatsapp_client)
 whatsapp_mcp_server = WhatsAppMCPServer(storage, whatsapp_db, client=whatsapp_client)
 pipedrive_mcp_server = PipedriveMCPServer(storage)
+shopify_mcp_server = ShopifyMCPServer(storage)
 
 mcp_gateway = MCPGateway(
     storage,
@@ -93,6 +102,7 @@ mcp_gateway = MCPGateway(
     rdstation_mcp_server=rdstation_mcp_server,
     whatsapp_mcp_server=whatsapp_mcp_server,
     pipedrive_mcp_server=pipedrive_mcp_server,
+    shopify_mcp_server=shopify_mcp_server,
 )
 
 
@@ -201,8 +211,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="MCP Multi-Tenant Bridge",
-    description="Gateway multi-tenant seguro para integração com Lovable, Uscreen, Meta Ads, Yungas, Sults, Omie ERP, RD Station, WhatsApp e Pipedrive via MCP",
-    version="2.6.0",
+    description="Gateway multi-tenant seguro para integração com Lovable, Uscreen, Meta Ads, Yungas, Sults, Omie ERP, RD Station, WhatsApp, Pipedrive e Shopify via MCP",
+    version="2.7.0",
     lifespan=lifespan
 )
 
@@ -634,6 +644,86 @@ async def save_pipedrive_credentials(tenant_id: str, payload: PipedriveCredentia
     }
 
 
+class ShopifyCredentials(BaseModel):
+    shop_domain: str
+    api_version: Optional[str] = None
+    access_token: Optional[str] = None
+    client_id: Optional[str] = None
+    client_secret: Optional[str] = None
+
+
+@app.post("/api/tenants/{tenant_id}/shopify/credentials")
+async def save_shopify_credentials(tenant_id: str, payload: ShopifyCredentials, request: Request):
+    """Credenciais Shopify: valida Access Token estático ou Client Credentials Grant e salva para o tenant."""
+    resolve_auth(request, target_service="shopify", target_tenant=tenant_id)
+    if not storage.get_tenant(tenant_id):
+        storage.create_or_update_tenant(tenant_id, f"Tenant {tenant_id}")
+
+    t_slug = tenant_id.lower()
+    shop_url = normalize_shopify_domain(payload.shop_domain)
+    if not shop_url:
+        raise HTTPException(status_code=400, detail="Informe o domínio da loja Shopify (ex.: minhaloja.myshopify.com).")
+
+    try:
+        api_version = normalize_shopify_api_version(payload.api_version)
+    except ShopifyError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    access_token = (payload.access_token or "").strip()
+    cid = (payload.client_id or "").strip()
+    csec = (payload.client_secret or "").strip()
+    expires_at = None
+    scope = ""
+
+    if not access_token and not (cid and csec):
+        raise HTTPException(
+            status_code=400,
+            detail="Informe o Admin API Access Token (shpat_...) OU o par Client ID + Client Secret do Dev Dashboard.",
+        )
+
+    try:
+        if not access_token and cid and csec:
+            token_data = await request_shopify_cc_token(shop_url, cid, csec)
+            access_token = token_data["access_token"]
+            scope = token_data.get("scope", "")
+            expires_at = int(time.time()) + int(token_data.get("expires_in", 86399))
+
+        info = await validate_shopify_credentials(shop_url, access_token, api_version)
+    except ShopifyError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Erro ao contatar a Shopify: {e}")
+
+    creds: Dict[str, Any] = {
+        "shop_domain": shop_url,
+        "api_version": api_version,
+        "access_token": access_token,
+        "shop_name": info.get("shop_name", ""),
+        "myshopify_domain": info.get("myshopify_domain", ""),
+        "currency_code": info.get("currency_code", ""),
+        "plan": info.get("plan", ""),
+        "updated_at": int(time.time()),
+    }
+    if cid and csec:
+        creds["client_id"] = cid
+        creds["client_secret"] = csec
+        if scope:
+            creds["scope"] = scope
+        if expires_at:
+            creds["expires_at"] = expires_at
+            creds["refreshed_at"] = int(time.time())
+
+    storage.save_tokens("shopify", t_slug, creds)
+    shop_label = f" ({info['shop_name']})" if info.get("shop_name") else ""
+    return {
+        "status": "ok",
+        "connected": True,
+        "shop_name": info.get("shop_name", ""),
+        "api_version": api_version,
+        "message": f"Shopify conectada para '{tenant_id}'{shop_label} (API {api_version})!",
+    }
+
+
 # ==========================================
 # 3. Fluxo OAuth 2.1 no Navegador (1-Click)
 # ==========================================
@@ -847,6 +937,9 @@ async def list_tools_scoped(
     if resolved_service == "pipedrive":
         res = await pipedrive_mcp_server.list_tools(resolved_tenant)
         return {"service": "pipedrive", "tenant": resolved_tenant, "tools": [t.model_dump() for t in res.tools]}
+    if resolved_service == "shopify":
+        res = await shopify_mcp_server.list_tools(resolved_tenant)
+        return {"service": "shopify", "tenant": resolved_tenant, "tools": [t.model_dump() for t in res.tools]}
 
     try:
         response = await session_manager.run_with_session(
@@ -904,6 +997,9 @@ async def call_tool_scoped(
     if resolved_service == "pipedrive":
         res = await pipedrive_mcp_server.call_tool(resolved_tenant, tool_name, arguments)
         return {"service": "pipedrive", "tenant": resolved_tenant, "result": res.model_dump()}
+    if resolved_service == "shopify":
+        res = await shopify_mcp_server.call_tool(resolved_tenant, tool_name, arguments)
+        return {"service": "shopify", "tenant": resolved_tenant, "result": res.model_dump()}
 
     try:
         result = await session_manager.run_with_session(
@@ -976,6 +1072,15 @@ async def reconnect_scoped(service: str, tenant: str, request: Request):
                 return {"status": "ok", "message": f"API Token Pipedrive ({resolved_tenant}{comp}) validado!"}
             await pipedrive_mcp_server.client._resolve_auth(resolved_tenant, force_refresh=True)
             return {"status": "ok", "message": f"Token OAuth Pipedrive ({resolved_tenant}) renovado com sucesso!"}
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+    if resolved_service == "shopify":
+        try:
+            shop_url, token, ver, can_refresh = await shopify_mcp_server.client._resolve_auth(resolved_tenant, force_refresh=True)
+            info = await validate_shopify_credentials(shop_url, token, ver)
+            shop_label = f" ({info['shop_name']})" if info.get("shop_name") else ""
+            action = "renovado e validado" if can_refresh else "validado"
+            return {"status": "ok", "message": f"Shopify ({resolved_tenant}{shop_label}, API {ver}) {action}!"}
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
